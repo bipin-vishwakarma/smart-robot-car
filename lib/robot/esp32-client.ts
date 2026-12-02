@@ -1,6 +1,6 @@
 import type { ControlMode, Direction, RobotClient, RobotStatus } from './types'
 
-const REQUEST_TIMEOUT_MS = 1200
+const REQUEST_TIMEOUT_MS = 2500
 const HOST_PATTERN = /^[a-zA-Z0-9.-]+(:\d{1,5})?$/
 
 export function normalizeHost(host: string) {
@@ -29,6 +29,32 @@ async function request(host: string, path: string, params?: Record<string, strin
   return response
 }
 
+async function proxyRequest(
+  path: string,
+  method: 'GET' | 'POST',
+  host: string,
+  params?: Record<string, string | number>,
+  body?: Record<string, unknown>,
+) {
+  const url = new URL(path, window.location.origin)
+  url.searchParams.set('host', normalizeHost(host))
+  if (params) {
+    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, String(value))
+  }
+  const response = await fetch(url, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+    cache: 'no-store',
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+  if (!response.ok) {
+    const err = (await response.json().catch(() => ({}))) as { error?: string }
+    throw new Error(err.error ?? `ESP32 responded with HTTP ${response.status}`)
+  }
+  return response
+}
+
 const asNumber = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : undefined)
 
 export function normalizeRobotStatus(raw: unknown): RobotStatus {
@@ -53,9 +79,12 @@ export function normalizeRobotStatus(raw: unknown): RobotStatus {
 }
 
 export function createEsp32Client(host: string): RobotClient {
+  const useProxy = typeof window !== 'undefined'
   return {
     async getStatus() {
-      const response = await request(host, '/status')
+      const response = useProxy
+        ? await proxyRequest('/api/robot/status', 'GET', host)
+        : await request(host, '/status')
       return normalizeRobotStatus(await response.json())
     },
     async drive({ direction, speed, steering, gesture, source }) {
@@ -66,16 +95,20 @@ export function createEsp32Client(host: string): RobotClient {
       }
       if (gesture) params.gesture = gesture
       if (source) params.source = source
-      await request(host, '/drive', params)
+      if (useProxy) await proxyRequest('/api/robot/drive', 'GET', host, params)
+      else await request(host, '/drive', params)
     },
     async emergencyStop() {
-      await request(host, '/stop')
+      if (useProxy) await proxyRequest('/api/robot/stop', 'POST', host)
+      else await request(host, '/stop')
     },
     async resetEmergencyStop() {
-      await request(host, '/reset')
+      if (useProxy) await proxyRequest('/api/robot/reset', 'POST', host)
+      else await request(host, '/reset')
     },
     async setMode(mode) {
-      await request(host, '/mode', { value: mode })
+      if (useProxy) await proxyRequest('/api/robot/mode', 'POST', host, undefined, { value: mode })
+      else await request(host, '/mode', { value: mode })
     },
   }
 }

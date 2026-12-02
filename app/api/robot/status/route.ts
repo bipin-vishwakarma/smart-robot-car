@@ -1,7 +1,8 @@
 import type { NextRequest } from 'next/server';
 import { createEsp32Client, isValidHost, normalizeHost } from '@/lib/robot/esp32-client';
 
-export const runtime = 'edge'; // use edge runtime for low latency
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
   const url = new URL(request.url);
